@@ -1,7 +1,7 @@
 resource "google_sql_database_instance" "dotto" {
   database_version    = "POSTGRES_18"
   instance_type       = "CLOUD_SQL_INSTANCE"
-  maintenance_version = "POSTGRES_18_7.R20261126.04_10"
+  maintenance_version = "POSTGRES_18_7.R20261126.04_11"
   name                = "dotto"
   project             = "swift2023groupc"
   region              = "asia-northeast1"
