@@ -126,8 +126,8 @@ SA と権限の対応:
 
 この文書を追加した Pull Request で行う。
 
-1. Pull Request を Ready for review にする。Draft の間は `terraform plan` が自動で動かない。Draft のまま確認する場合は `digger plan` とコメントする。
-2. plan の結果を確認する。リソースの追加だけで、既存リソースの変更や削除がないこと。
+1. Pull Request を Ready for review にし、`digger plan` とコメントする。Ready for review にしただけでは、Digger のチェックが成功しても plan は実行されない。
+2. コメントで届く 3 件（`foundation-artifact-registry`、`foundation-iam-workload-identity`、`cloudflare`）の plan の結果を確認する。リソースの追加だけで、既存リソースの変更や削除がないこと。
 3. Repository secret の `CLOUDFLARE_API_TOKEN` に、Cloudflare Tunnel と Access（アプリケーション・ポリシー）の**編集**権限があることを確認する。読み取りだけだと、plan は通っても apply が失敗する。
 4. レビューの承認を得てから、次の順にコメントして apply する。2 つ目は 1 つ目で作るリポジトリに、3 つ目は 2 つ目で作るプールに権限を付けるため、順番を守る。
 
