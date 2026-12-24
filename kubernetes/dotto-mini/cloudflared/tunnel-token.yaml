@@ -1,0 +1,36 @@
+# トンネルのトークンを Secret Manager から取得する
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tunnel-token-reader
+automountServiceAccountToken: false
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: secret-manager
+spec:
+  provider:
+    gcpsm:
+      projectID: swift2023groupc
+      auth:
+        workloadIdentityFederation:
+          audience: //iam.googleapis.com/projects/107577467292/locations/global/workloadIdentityPools/dotto-mini/providers/kubernetes
+          serviceAccountRef:
+            name: tunnel-token-reader
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: tunnel-token
+spec:
+  refreshInterval: 1h0m0s
+  secretStoreRef:
+    kind: SecretStore
+    name: secret-manager
+  target:
+    name: tunnel-token
+  data:
+    - secretKey: token
+      remoteRef:
+        key: cloudflared-tunnel-token-dotto-mini
