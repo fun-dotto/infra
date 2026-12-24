@@ -1,0 +1,26 @@
+# argocd-server は argocd-server-tls という名前の Secret を証明書として使う
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: argocd-server
+  namespace: argocd
+spec:
+  secretName: argocd-server-tls
+  secretTemplate:
+    labels:
+      # 更新された証明書を argocd-server が再起動なしで読み込むために必要
+      app.kubernetes.io/part-of: argocd
+  dnsNames:
+    - argocd-server.argocd.svc.cluster.local
+    - argocd-server.argocd.svc
+    - argocd-server
+    - localhost # port-forward 用
+  usages:
+    - server auth
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: internal-ca

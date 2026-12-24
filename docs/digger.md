@@ -42,7 +42,7 @@ Firebase、Cloud Run のドメインマッピングの API が federated token �
 
 `terraform/cloudflare/` の project は Cloudflare API Token を使う。Repository
 secrets に `CLOUDFLARE_API_TOKEN` を登録する。Token には対象アカウントの
-Cloudflare Tunnel・Access（アプリケーション・ポリシー）・Zero Trust の読み取りと、
+Cloudflare Tunnel・Access（アプリケーション・ポリシー）の編集、Zero Trust の読み取り、
 `fun-dotto.com` ゾーンの DNS の編集権限を付与する。
 
 Cloudflare Access の GitHub ログインに使う GitHub OAuth App の client secret を
