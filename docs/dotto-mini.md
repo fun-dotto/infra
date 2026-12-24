@@ -96,12 +96,18 @@ SA と権限の対応:
 
 ### 1. Google Cloud のリソースを作る（手元）
 
-この文書を追加した Pull Request で、次の順に apply する。2 つ目は 1 つ目で作るリポジトリに権限を付けるため、順番を守る。
+この文書を追加した Pull Request で行う。
 
-```text
-digger apply -p foundation-artifact-registry
-digger apply -p foundation-iam-workload-identity
-```
+1. Pull Request を Ready for review にする。Draft の間は `terraform plan` が自動で動かない。Draft のまま確認する場合は `digger plan` とコメントする。
+2. plan の結果を確認する。リソースの追加だけで、既存リソースの変更や削除がないこと。
+3. レビューの承認を得てから、次の順にコメントして apply する。2 つ目は 1 つ目で作るリポジトリに権限を付けるため、順番を守る。
+
+   ```text
+   digger apply -p foundation-artifact-registry
+   digger apply -p foundation-iam-workload-identity
+   ```
+
+4. 両方の apply が成功したら、Pull Request をマージする。Argo CD は `main` のマニフェストを読むため、手順 7 までに必要。
 
 確認:
 
@@ -123,16 +129,17 @@ gcloud secrets add-iam-policy-binding <シークレット名> \
 
 ### 3. 最初のイメージを push する（手元）
 
-1. 手順 1 が終わってから、`fun-dotto/firebase-functions` のコンテナ化の Pull Request をマージする。
-2. GitHub Actions の `get-reservations-from-dodai-campus` が成功したことを確認する。
-3. push されたタグ（コミット SHA）を確認する。
+1. 対象年度の計算を確認する。ジョブは 4 月始まりの年度（1〜3 月は前年）を学内システムに送る。学内システムのログイン画面で選ぶ年度と合っていることを確かめ、違う場合は `main.py` の `_academic_year` を直す。
+2. 手順 1 が終わってから、`fun-dotto/firebase-functions` のコンテナ化の Pull Request をマージする。
+3. GitHub Actions の `get-reservations-from-dodai-campus` が成功したことを確認する。
+4. push されたタグ（コミット SHA）を確認する。
 
    ```sh
    gcloud artifacts docker tags list \
      asia-northeast1-docker.pkg.dev/swift2023groupc/dotto-mini/get-reservations-from-dodai-campus
    ```
 
-4. `kubernetes/dotto-mini/get-reservations-from-dodai-campus/kustomization.yaml` の `newTag` をその SHA に変える Pull Request を作り、マージする。
+5. `kubernetes/dotto-mini/get-reservations-from-dodai-campus/kustomization.yaml` の `newTag` をその SHA に変える Pull Request を作り、マージする。
 
 元の Function は Google Cloud 上に残り、手順 9 まで動き続ける。それまで Function を削除しない。
 
