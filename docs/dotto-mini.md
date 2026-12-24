@@ -25,8 +25,11 @@ flowchart LR
     argocd[Argo CD]
     eso[External Secrets Operator]
     job[CronJob]
+    cloudflared[cloudflared]
   end
   campus[学内システム]
+  user[開発者のブラウザ]
+  cf[Cloudflare Access / Tunnel]
 
   functions -->|イメージを push| ar
   argocd -->|マニフェストを取得| infra
@@ -37,9 +40,12 @@ flowchart LR
   job -->|ログイン情報を取得| sm
   job -->|予約を取得| campus
   job -->|保存| rtdb
+  user -->|HTTPS| cf
+  cloudflared -->|トンネルを張る| cf
+  cloudflared -->|HTTPS| argocd
 ```
 
-通信はすべてクラスタから外向きに始まる。学外からクラスタへの受信ポートは開けない。
+通信はすべてクラスタから外向きに始まる。ダッシュボードも cloudflared が外向きに張ったトンネルを通るため、学外からクラスタへの受信ポートは開けない。
 
 | 要素 | 採用したもの | 理由 |
 | --- | --- | --- |
@@ -48,8 +54,26 @@ flowchart LR
 | デプロイ | Argo CD | infra リポジトリの `main` をクラスタの正とする。公開リポジトリのため取得用の認証情報も不要 |
 | Google Cloud の認証 | Workload Identity 連携 + 専用 SA の借用 | 鍵ファイルを置かずに済む（次の節を参照） |
 | イメージ取得の認証 | External Secrets Operator | 1 時間で切れるトークンを連携で発行し、30 分ごとに更新する |
+| ダッシュボードの公開 | Cloudflare Tunnel + Access | 受信ポートを開けず、GitHub の Members チームだけに限定できる |
+| クラスタ内の証明書 | cert-manager の内部 CA + trust-manager | 次の「ダッシュボードへの経路」を参照 |
 
 1 台構成のため冗長性はない。Mac mini が止まっている間はジョブも止まり、Realtime Database には最後に取得したデータが残る。
+
+### ダッシュボードへの経路
+
+Argo CD のダッシュボードは <https://dotto-mini.fun-dotto.com> で開く。
+
+| 区間 | 暗号化 | 確認すること |
+| --- | --- | --- |
+| ブラウザ → Cloudflare | HTTPS（Cloudflare の証明書） | Access が GitHub の Members チームかどうかを確認する |
+| Cloudflare → cloudflared | トンネル（TLS） | トンネルのトークン |
+| cloudflared → Argo CD | HTTPS（内部 CA の証明書） | cloudflared が証明書と Access の JWT を検証する |
+
+- Access を通った後に、Argo CD 自体のログインも必要。Argo CD はクラスタ全体を操作できるため、二重にしている。
+- cloudflared も JWT を検証するので、Access の設定が誤って外れても Argo CD には届かない。
+- 証明書は、cert-manager が作るクラスタ専用の CA で発行する。Let's Encrypt を使わないのは、`fun-dotto.com` の DNS を編集できる Cloudflare のトークンを学内の端末に置かなければならないため。この証明書を検証するのは cloudflared だけなので、公開 CA である必要もない。
+- CA の証明書は、trust-manager がラベル `dotto-mini.fun-dotto.com/internal-ca: "true"` の付いた Namespace に配る。秘密鍵は `cert-manager` Namespace から出ない。
+- トンネルのトークンは Terraform が Secret Manager に保存し、External Secrets Operator が Workload Identity 連携で読み取る。Cloud Run 用の `dotto` トンネルとは分けている。
 
 ### ファイルの置き場所
 
@@ -60,6 +84,9 @@ flowchart LR
 | 連携プール、SA、権限 | `terraform/google/foundation/iam-workload-identity/` の `*dotto-mini.tf` と `service_account_get-dodai-campus-reservations.tf` |
 | Argo CD の Application | `kubernetes/dotto-mini/applications/` |
 | Argo CD 本体 | `kubernetes/dotto-mini/argocd/` |
+| 内部 CA と Argo CD の証明書 | `kubernetes/dotto-mini/certificates/` |
+| cloudflared | `kubernetes/dotto-mini/cloudflared/` |
+| トンネル、Access、DNS、トークンの保存 | `terraform/cloudflare/dotto-mini.tf` |
 | ジョブのマニフェスト | `kubernetes/dotto-mini/get-dodai-campus-reservations/` |
 
 ## Google Cloud の認証方式
@@ -72,7 +99,7 @@ k3s は ServiceAccount ごとに署名付きの OIDC トークンを発行する
 | --- | --- | --- | --- |
 | 連携 + **新しい SA** の借用 | なし | このジョブに必要な分だけ | **採用** |
 | 連携 + 既存の SA の借用 | なし | 広すぎる。`firebase-adminsdk` は Storage や Functions の管理権限を、Compute Engine の既定 SA は Firebase Auth の管理権限を持つ | 不採用 |
-| 連携のみ（SA なしの直接アクセス） | なし | 必要な分だけ | Realtime Database は[対応サービスの一覧](https://docs.cloud.google.com/iam/docs/federated-identity-supported-services)に記載がないため、ジョブでは不採用。対応が明記されている Artifact Registry の pull と push では採用 |
+| 連携のみ（SA なしの直接アクセス） | なし | 必要な分だけ | Realtime Database は[対応サービスの一覧](https://docs.cloud.google.com/iam/docs/federated-identity-supported-services)に記載がないため、ジョブでは不採用。対応が明記されている Artifact Registry と、トンネルのトークンを読む Secret Manager では採用 |
 | SA の秘密鍵（JSON） | **あり** | SA による | 不採用。学内の端末に期限のない鍵が残り、漏えい時の影響が大きく、ローテーションも手作業になる |
 
 SA と権限の対応:
@@ -83,6 +110,7 @@ SA と権限の対応:
 | 同上 | ログイン情報のシークレット 2 件だけの `roles/secretmanager.secretAccessor` | 学内システムへのログイン |
 | Kubernetes の `reservations/get-dodai-campus-reservations` | 上の SA の `roles/iam.workloadIdentityUser` | SA の借用 |
 | Kubernetes の `reservations/artifact-registry-reader` | リポジトリ `dotto-mini` の `roles/artifactregistry.reader` | イメージの pull |
+| Kubernetes の `cloudflared/tunnel-token-reader` | シークレット `cloudflared-tunnel-token-dotto-mini` の `roles/secretmanager.secretAccessor` | トンネルのトークンの取得 |
 | GitHub の `fun-dotto/firebase-functions` | リポジトリ `dotto-mini` の `roles/artifactregistry.writer` | イメージの push |
 
 注意点:
@@ -100,14 +128,16 @@ SA と権限の対応:
 
 1. Pull Request を Ready for review にする。Draft の間は `terraform plan` が自動で動かない。Draft のまま確認する場合は `digger plan` とコメントする。
 2. plan の結果を確認する。リソースの追加だけで、既存リソースの変更や削除がないこと。
-3. レビューの承認を得てから、次の順にコメントして apply する。2 つ目は 1 つ目で作るリポジトリに権限を付けるため、順番を守る。
+3. Repository secret の `CLOUDFLARE_API_TOKEN` に、Cloudflare Tunnel と Access（アプリケーション・ポリシー）の**編集**権限があることを確認する。読み取りだけだと、plan は通っても apply が失敗する。
+4. レビューの承認を得てから、次の順にコメントして apply する。2 つ目は 1 つ目で作るリポジトリに、3 つ目は 2 つ目で作るプールに権限を付けるため、順番を守る。
 
    ```text
    digger apply -p foundation-artifact-registry
    digger apply -p foundation-iam-workload-identity
+   digger apply -p cloudflare
    ```
 
-4. 両方の apply が成功したら、Pull Request をマージする。Argo CD は `main` のマニフェストを読むため、手順 7 までに必要。
+5. すべての apply が成功したら、Pull Request をマージする。Argo CD は `main` のマニフェストを読むため、手順 7 までに必要。
 
 確認:
 
@@ -158,11 +188,14 @@ limactl autostart enable --condition=boot dotto-mini
 
 `--condition=boot` により、誰もログインしていなくても macOS の起動時に VM が立ち上がる。
 
-VM から学内システムに届くことを確認する。`<学内システムのログイン URL>` は `main.py` を参照する。
+VM から学内システムと Cloudflare に届くことを確認する。`<学内システムのログイン URL>` は `main.py` を参照する。
 
 ```sh
 limactl shell dotto-mini curl -sS -o /dev/null -w '%{http_code} %{remote_ip}\n' <学内システムのログイン URL>
+limactl shell dotto-mini bash -c 'timeout 5 bash -c "</dev/tcp/region1.v2.argotunnel.com/7844" && echo ok'
 ```
+
+cloudflared は外向きの TCP 7844 番を使い、443 番では代用できない。`ok` が出なければ、学内のファイアウォールで `region1.v2.argotunnel.com` と `region2.v2.argotunnel.com` の 7844 番への通信を許可してもらう。届かなくてもダッシュボードが使えないだけで、ジョブは動く。
 
 ### 5. k3s を入れる（VM）
 
@@ -207,7 +240,10 @@ sudo k3s kubectl get nodes
      attribute_mapping = {
        "google.subject" = "assertion.sub"
      }
-     attribute_condition = "assertion.sub.startsWith(\"system:serviceaccount:reservations:\")"
+     attribute_condition = <<-EOT
+       assertion.sub.startsWith("system:serviceaccount:reservations:") ||
+       assertion.sub.startsWith("system:serviceaccount:cloudflared:")
+     EOT
 
      oidc {
        issuer_uri = "https://kubernetes.default.svc.cluster.local"
@@ -231,22 +267,19 @@ sudo k3s kubectl apply \
   -f https://raw.githubusercontent.com/fun-dotto/infra/main/kubernetes/dotto-mini/applications/root.yaml
 ```
 
-`root` が `applications/` の Application をすべて作る。External Secrets Operator の CRD ができるまで、ジョブの Application は失敗と再試行を繰り返す。
+`root` が `applications/` の Application をすべて作る。External Secrets Operator と cert-manager の CRD ができるまで、それを使う Application は失敗と再試行を繰り返す。
 
 ```sh
 sudo k3s kubectl -n argocd get applications
-sudo k3s kubectl -n reservations get externalsecret artifact-registry
+sudo k3s kubectl get externalsecret,certificate -A
+sudo k3s kubectl -n cloudflared logs deployment/cloudflared --tail=20
 ```
 
-すべての Application が `Synced` / `Healthy` に、ExternalSecret が `Ready=True` になれば完了。
+すべての Application が `Synced` / `Healthy` に、ExternalSecret と Certificate が `Ready=True` になり、cloudflared のログに `Registered tunnel connection` が出れば完了。
 
-画面を見るときは、VM で次を実行し、Mac のブラウザで `https://localhost:8080` を開く。画面は外部に公開しない。
+シークレットウィンドウで <https://dotto-mini.fun-dotto.com> を開き、先に Cloudflare Access のログイン画面が出ること、GitHub でログインすると Argo CD のログイン画面に進むことを確認する。
 
-```sh
-sudo k3s kubectl -n argocd port-forward service/argocd-server 8080:443
-```
-
-初期パスワード（ユーザー名は `admin`）は次で取得する。ログインしてパスワードを変えたら、この Secret は削除する。
+初期パスワード（ユーザー名は `admin`）は次で取得する。ログインしてすぐにパスワードを変え、この Secret は削除する。
 
 ```sh
 sudo k3s kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
@@ -299,6 +332,21 @@ kubectl logs -f job/dry-run
 
 **切り戻し:** `suspend` を `true` に戻す。Function を削除した後なら、`fun-dotto/firebase-functions` のコンテナ化の Pull Request を revert して再デプロイする。ただし IP 制限で動かない問題も元に戻る。
 
+## ダッシュボードにつながらないとき
+
+| 症状 | 確認する場所 |
+| --- | --- |
+| Cloudflare の 1033 エラー | cloudflared の Pod とログ、7844 番への通信（手順 4） |
+| 502 で、cloudflared のログに `x509` | Certificate `argocd-server` と、`cloudflared` Namespace の ConfigMap `internal-ca` |
+| Access のログイン後に 403 | `terraform/cloudflare/dotto-mini.tf` の `aud_tag` と `team_name` |
+| cloudflared の Pod が起動しない | ExternalSecret `tunnel-token` と ConfigMap `internal-ca` があるか |
+
+経路が使えない間は、VM で次を実行し、Mac のブラウザで `https://localhost:8080` を開く。証明書は内部 CA のものなので、ブラウザには警告が出る。
+
+```sh
+sudo k3s kubectl -n argocd port-forward service/argocd-server 8080:443
+```
+
 ## 監視
 
 既存の `Job Error (Prd)` アラートは Cloud Run Job だけが対象で、このジョブには効かない。
@@ -330,7 +378,8 @@ kubectl logs -f job/dry-run
 | 対象 | 方法 |
 | --- | --- |
 | Argo CD | `argocd/kustomization.yaml` の URL のバージョンを変える |
-| External Secrets Operator | `applications/external-secrets.yaml` の `targetRevision` を変える |
+| External Secrets Operator、cert-manager、trust-manager | `applications/` の各ファイルの `targetRevision` を変える |
+| cloudflared | `cloudflared/deployment.yaml` のイメージのタグを変える |
 | k3s | VM で `INSTALL_K3S_VERSION` を変えて手順 5 のインストールコマンドを再実行する。マイナーバージョンは 1 つずつ上げる |
 | Ubuntu | VM の自動更新に任せ、カーネル更新後は `limactl stop` と `limactl start` で再起動する |
 
@@ -358,4 +407,5 @@ kubectl logs -f job/dry-run
    ```
 
 2. 学内システムのログイン情報を変更し、Secret Manager に新しいバージョンを登録する。
-3. クラスタを作り直し、JWKS を更新してから、プロバイダと SA を有効に戻す。
+3. Cloudflare の `dotto-mini` トンネルを作り直してトークンを変える（`terraform apply -replace=cloudflare_zero_trust_tunnel_cloudflared.dotto_mini`）。
+4. クラスタを作り直し、JWKS を更新してから、プロバイダと SA を有効に戻す。
