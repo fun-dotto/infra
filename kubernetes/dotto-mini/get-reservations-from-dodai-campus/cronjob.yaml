@@ -1,0 +1,64 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: get-reservations-from-dodai-campus
+spec:
+  schedule: "0 0,8-20/2 * * *"
+  timeZone: Asia/Tokyo
+  # 動作確認が終わるまで定期実行を止めておく（docs/dotto-mini.md の「切り替え」を参照）
+  suspend: true
+  concurrencyPolicy: Forbid
+  # 停止から復旧したとき、1 時間以内の実行漏れだけを取り戻す
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      template:
+        spec:
+          serviceAccountName: get-reservations-from-dodai-campus
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: job
+              image: asia-northeast1-docker.pkg.dev/swift2023groupc/dotto-mini/get-reservations-from-dodai-campus
+              env:
+                - name: GOOGLE_APPLICATION_CREDENTIALS
+                  value: /etc/google/google-credentials.json
+                - name: DRY_RUN
+                  value: "false"
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: google-credentials
+                  mountPath: /etc/google
+                  readOnly: true
+                - name: google-token
+                  mountPath: /var/run/secrets/google
+                  readOnly: true
+          volumes:
+            - name: google-credentials
+              configMap:
+                name: google-credentials
+            - name: google-token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      audience: https://iam.googleapis.com/projects/107577467292/locations/global/workloadIdentityPools/dotto-mini/providers/kubernetes
+                      expirationSeconds: 3600

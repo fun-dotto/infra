@@ -1,0 +1,19 @@
+# applications/ 自身を管理する親 Application。最初の 1 回だけ手動で apply する
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/fun-dotto/infra.git
+    targetRevision: main
+    path: kubernetes/dotto-mini/applications
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
