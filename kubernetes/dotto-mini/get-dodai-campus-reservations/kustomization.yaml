@@ -11,6 +11,6 @@ configMapGenerator:
     files:
       - google-credentials.json
 images:
-  - name: asia-northeast1-docker.pkg.dev/swift2023groupc/dotto-mini/get-reservations-from-dodai-campus
+  - name: asia-northeast1-docker.pkg.dev/swift2023groupc/dotto-mini/get-dodai-campus-reservations
     # fun-dotto/firebase-functions のコミット SHA。最初のイメージを push したら置き換える
     newTag: unreleased

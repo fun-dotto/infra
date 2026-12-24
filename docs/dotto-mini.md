@@ -3,7 +3,7 @@
 学内に設置した Mac mini（dotto-mini）で Kubernetes クラスタを動かし、学内ネットワークからしかアクセスできないシステムを使うジョブを実行する。
 この文書では、構成とその理由、構築から切り替えまでの手順、運用方法をまとめる。
 
-- 対象のジョブ: `get-reservations-from-dodai-campus`（施設予約の取得）。ほかの Firebase Functions は学内からのアクセスが不要なため移さない。
+- 対象のジョブ: `get-dodai-campus-reservations`（施設予約の取得）。ほかの Firebase Functions は学内からのアクセスが不要なため移さない。
 - 前提: 大学の許可、Mac mini の無人復旧、遠隔管理は対応済み。
 - このリポジトリは公開されているため、学内の IP アドレス、認証情報、シークレットの名前は書かない。
 
@@ -55,12 +55,12 @@ flowchart LR
 
 | 内容 | 場所 |
 | --- | --- |
-| ジョブのコードと Dockerfile | `fun-dotto/firebase-functions` の `get-reservations-from-dodai-campus/` |
+| ジョブのコードと Dockerfile | `fun-dotto/firebase-functions` の `get-dodai-campus-reservations/` |
 | イメージのリポジトリ | `terraform/google/foundation/artifact-registry/dotto-mini.tf` |
-| 連携プール、SA、権限 | `terraform/google/foundation/iam-workload-identity/` の `*dotto-mini*.tf` |
+| 連携プール、SA、権限 | `terraform/google/foundation/iam-workload-identity/` の `*dotto-mini.tf` と `service_account_get-dodai-campus-reservations.tf` |
 | Argo CD の Application | `kubernetes/dotto-mini/applications/` |
 | Argo CD 本体 | `kubernetes/dotto-mini/argocd/` |
-| ジョブのマニフェスト | `kubernetes/dotto-mini/get-reservations-from-dodai-campus/` |
+| ジョブのマニフェスト | `kubernetes/dotto-mini/get-dodai-campus-reservations/` |
 
 ## Google Cloud の認証方式
 
@@ -79,9 +79,9 @@ SA と権限の対応:
 
 | 主体 | 権限 | 用途 |
 | --- | --- | --- |
-| SA `dotto-mini-reservations` | プロジェクトの `roles/firebasedatabase.admin` | 予約の書き込み |
+| SA `get-dodai-campus-reservations` | プロジェクトの `roles/firebasedatabase.admin` | 予約の書き込み |
 | 同上 | ログイン情報のシークレット 2 件だけの `roles/secretmanager.secretAccessor` | 学内システムへのログイン |
-| Kubernetes の `reservations/get-reservations-from-dodai-campus` | 上の SA の `roles/iam.workloadIdentityUser` | SA の借用 |
+| Kubernetes の `reservations/get-dodai-campus-reservations` | 上の SA の `roles/iam.workloadIdentityUser` | SA の借用 |
 | Kubernetes の `reservations/artifact-registry-reader` | リポジトリ `dotto-mini` の `roles/artifactregistry.reader` | イメージの pull |
 | GitHub の `fun-dotto/firebase-functions` | リポジトリ `dotto-mini` の `roles/artifactregistry.writer` | イメージの push |
 
@@ -113,7 +113,7 @@ SA と権限の対応:
 
 ```sh
 gcloud artifacts repositories describe dotto-mini --location=asia-northeast1 --project=swift2023groupc
-gcloud iam service-accounts describe dotto-mini-reservations@swift2023groupc.iam.gserviceaccount.com
+gcloud iam service-accounts describe get-dodai-campus-reservations@swift2023groupc.iam.gserviceaccount.com
 ```
 
 ### 2. ログイン情報を読めるようにする（手元）
@@ -123,7 +123,7 @@ gcloud iam service-accounts describe dotto-mini-reservations@swift2023groupc.iam
 ```sh
 gcloud secrets add-iam-policy-binding <シークレット名> \
   --project=<シークレットのあるプロジェクト> \
-  --member=serviceAccount:dotto-mini-reservations@swift2023groupc.iam.gserviceaccount.com \
+  --member=serviceAccount:get-dodai-campus-reservations@swift2023groupc.iam.gserviceaccount.com \
   --role=roles/secretmanager.secretAccessor
 ```
 
@@ -131,15 +131,15 @@ gcloud secrets add-iam-policy-binding <シークレット名> \
 
 1. 対象年度の計算を確認する。ジョブは 4 月始まりの年度（1〜3 月は前年）を学内システムに送る。学内システムのログイン画面で選ぶ年度と合っていることを確かめ、違う場合は `main.py` の `_academic_year` を直す。
 2. 手順 1 が終わってから、`fun-dotto/firebase-functions` のコンテナ化の Pull Request をマージする。
-3. GitHub Actions の `get-reservations-from-dodai-campus` が成功したことを確認する。
+3. GitHub Actions の `get-dodai-campus-reservations` が成功したことを確認する。
 4. push されたタグ（コミット SHA）を確認する。
 
    ```sh
    gcloud artifacts docker tags list \
-     asia-northeast1-docker.pkg.dev/swift2023groupc/dotto-mini/get-reservations-from-dodai-campus
+     asia-northeast1-docker.pkg.dev/swift2023groupc/dotto-mini/get-dodai-campus-reservations
    ```
 
-5. `kubernetes/dotto-mini/get-reservations-from-dodai-campus/kustomization.yaml` の `newTag` をその SHA に変える Pull Request を作り、マージする。
+5. `kubernetes/dotto-mini/get-dodai-campus-reservations/kustomization.yaml` の `newTag` をその SHA に変える Pull Request を作り、マージする。
 
 元の Function は Google Cloud 上に残り、手順 9 まで動き続ける。それまで Function を削除しない。
 
@@ -259,7 +259,7 @@ CronJob は `suspend: true` なので、まだ定期実行されない。まず 
 ```sh
 kubectl() { sudo k3s kubectl -n reservations "$@"; }
 
-kubectl create job dry-run --from=cronjob/get-reservations-from-dodai-campus --dry-run=client -o yaml \
+kubectl create job dry-run --from=cronjob/get-dodai-campus-reservations --dry-run=client -o yaml \
   | kubectl set env --local -f - DRY_RUN=true -o yaml \
   | kubectl apply -f -
 kubectl logs -f job/dry-run
@@ -283,7 +283,7 @@ kubectl logs -f job/dry-run
 1. 本番に 1 回書き込む。Realtime Database への書き込みは、ここで初めて確認できる。
 
    ```sh
-   kubectl create job manual-1 --from=cronjob/get-reservations-from-dodai-campus
+   kubectl create job manual-1 --from=cronjob/get-dodai-campus-reservations
    kubectl logs -f job/manual-1
    ```
 
@@ -354,7 +354,7 @@ kubectl logs -f job/dry-run
    ```sh
    gcloud iam workload-identity-pools providers update-oidc kubernetes \
      --workload-identity-pool=dotto-mini --location=global --project=swift2023groupc --disabled
-   gcloud iam service-accounts disable dotto-mini-reservations@swift2023groupc.iam.gserviceaccount.com
+   gcloud iam service-accounts disable get-dodai-campus-reservations@swift2023groupc.iam.gserviceaccount.com
    ```
 
 2. 学内システムのログイン情報を変更し、Secret Manager に新しいバージョンを登録する。

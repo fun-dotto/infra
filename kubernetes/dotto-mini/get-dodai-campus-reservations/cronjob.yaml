@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: get-reservations-from-dodai-campus
+  name: get-dodai-campus-reservations
 spec:
   schedule: "0 0,8-20/2 * * *"
   timeZone: Asia/Tokyo
@@ -18,7 +18,7 @@ spec:
       activeDeadlineSeconds: 900
       template:
         spec:
-          serviceAccountName: get-reservations-from-dodai-campus
+          serviceAccountName: get-dodai-campus-reservations
           restartPolicy: Never
           securityContext:
             runAsNonRoot: true
@@ -26,7 +26,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: job
-              image: asia-northeast1-docker.pkg.dev/swift2023groupc/dotto-mini/get-reservations-from-dodai-campus
+              image: asia-northeast1-docker.pkg.dev/swift2023groupc/dotto-mini/get-dodai-campus-reservations
               env:
                 - name: GOOGLE_APPLICATION_CREDENTIALS
                   value: /etc/google/google-credentials.json
